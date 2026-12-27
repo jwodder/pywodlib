@@ -2,8 +2,34 @@ from __future__ import annotations
 from collections.abc import Iterator
 import os
 from pathlib import Path
+from threading import Event, Thread
 from interleave import interleave
-from pywodlib.jobqueue import JobStack
+import pytest
+from pywodlib.jobqueue import AbstractJobQueue, JobQueue, JobStack
+
+
+@pytest.mark.parametrize("queue_cls", [JobQueue, JobStack])
+def test_join(queue_cls: type[AbstractJobQueue[int]]) -> None:
+    jobs = queue_cls()
+    jobs.join()  # An empty queue has nothing to wait for.
+    jobs.put(1)
+    finished = Event()
+
+    def wait_for_jobs() -> None:
+        jobs.join()
+        finished.set()
+
+    waiter = Thread(target=wait_for_jobs, daemon=True)
+    worker = iter(jobs)
+    with next(worker):
+        waiter.start()
+        assert not finished.wait(0.05)
+        jobs.put(2)
+    with next(worker) as job:
+        assert job == 2
+        assert not finished.wait(0.05)
+    assert finished.wait(5)
+    waiter.join()
 
 
 def test_jobstack_threaded_iterpath(tmp_path: Path) -> None:

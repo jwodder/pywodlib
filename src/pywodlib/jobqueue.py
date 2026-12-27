@@ -34,6 +34,8 @@ class AbstractJobQueue(ABC, Generic[T]):
     def __init__(self, iterable: Iterable[T] | None = None) -> None:
         self._lock = Lock()
         self._cond = Condition(self._lock)
+        # Keep put() notifications reserved for workers.
+        self._all_done = Condition(self._lock)
         self._queue: deque[T] = deque()
         self._jobs = 0
         if iterable is not None:
@@ -65,12 +67,18 @@ class AbstractJobQueue(ABC, Generic[T]):
                 self._jobs -= 1
                 if self._jobs <= 0:
                     self._cond.notify_all()
+                    self._all_done.notify_all()
 
     def put(self, value: T) -> None:
         with self._lock:
             self._queue.append(value)
             self._jobs += 1
             self._cond.notify()
+
+    def join(self) -> None:
+        """Wait for all jobs to finish, including any added by workers."""
+        with self._all_done:
+            self._all_done.wait_for(lambda: self._jobs == 0)
 
 
 class JobQueue(AbstractJobQueue[T]):
